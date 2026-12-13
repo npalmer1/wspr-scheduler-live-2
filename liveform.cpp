@@ -371,7 +371,11 @@ void LiveForm::fetched(bool ok, const QVector<Live::Spot> &spots, const QString 
         m_retrySoon = true;               // and fetch again at the next minute, so these get saved
         return;
     }
-    status(QString("%1 reports from wspr.live, %2 new").arg(spots.size()).arg(added));
+    if (spots.size() >= kLiveLimit)   // wspr.live sent the newest kLiveLimit only: older ones in the period are missing
+        status(QString("%1 reports from wspr.live (the limit - older reports in this period not fetched), %2 new")
+                   .arg(spots.size()).arg(added), true);
+    else
+        status(QString("%1 reports from wspr.live, %2 new").arg(spots.size()).arg(added));
     if (!m_filtered)   // C# replaced the grid even in the middle of a search
         showResults();
 }
