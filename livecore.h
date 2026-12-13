@@ -110,6 +110,9 @@ public:
     // C#: 127.0.0.1 / admin / the DBcredential password
     bool open(const QString &host, const QString &user, const QString &password);
     bool isOpen() const;
+    // the main connection may have been dropped by the server while idle (wait_timeout, 8 h by default):
+    // checks it with SELECT 1 and reconnects if it's gone. false: no database
+    bool ensureAlive();
     void close();
     bool ensureTable();       // creates wspr_rx.reported if it isn't there, and the indexes (C#: EnsureIndexes)
     // C#: Save_Received for each spot - already-saved spots (same id) are skipped; *added = new rows

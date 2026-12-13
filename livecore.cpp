@@ -313,6 +313,20 @@ bool Store::isOpen() const
     return QSqlDatabase::contains(m_name) && QSqlDatabase::database(m_name, false).isOpen();
 }
 
+bool Store::ensureAlive()
+{
+    if (m_host.isEmpty() && m_user.isEmpty())
+        return false;   // never opened
+    if (isOpen()) {
+        QSqlQuery q(QSqlDatabase::database(m_name, false));
+        if (q.exec("SELECT 1"))
+            return true;
+    }
+    // gone (MySQL closed it after a long idle, or restarted): open it again
+    const QString host = m_host, user = m_user, password = m_password;
+    return open(host, user, password);
+}
+
 void Store::close()
 {
     if (QSqlDatabase::contains(m_name)) {
@@ -367,6 +381,8 @@ bool Store::save(const QVector<Spot> &spots, int *added)
         *added = 0;
     if (spots.isEmpty())
         return true;
+    if (!ensureAlive())
+        return false;   // m_error says why
     QSqlDatabase db = QSqlDatabase::database(m_name, false);
     if (!db.isOpen()) {
         m_error = "database not open";
@@ -522,16 +538,22 @@ static QVector<Spot> selectOn(QSqlDatabase db, const Filter &f, int maxRows, QSt
 
 QVector<Spot> Store::run(const QString &sql, const QVariantList &args)
 {
+    if (!ensureAlive())
+        return {};
     return runOn(QSqlDatabase::database(m_name, false), sql, args, &m_error);
 }
 
 QVector<Spot> Store::latest(int maxRows)
 {
+    if (!ensureAlive())
+        return {};
     return latestOn(QSqlDatabase::database(m_name, false), maxRows, &m_error);
 }
 
 QVector<Spot> Store::select(const Filter &f, int maxRows)
 {
+    if (!ensureAlive())
+        return {};
     return selectOn(QSqlDatabase::database(m_name, false), f, maxRows, &m_error);
 }
 
@@ -587,6 +609,8 @@ QVector<Spot> Store::selectDetached(const Filter &f, int maxRows, QString *err) 
 
 int Store::count()
 {
+    if (!ensureAlive())
+        return -1;
     QSqlQuery q(QSqlDatabase::database(m_name, false));
     if (!q.exec("SELECT COUNT(*) FROM reported") || !q.next()) {
         m_error = q.lastError().text();

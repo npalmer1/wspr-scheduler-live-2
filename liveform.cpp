@@ -170,7 +170,7 @@ LiveForm::LiveForm(QWidget *parent)
     m_tick->setInterval(60000);
     connect(m_tick, &QTimer::timeout, this, &LiveForm::tick);
     m_lockout->setSingleShot(true);
-    m_lockout->setInterval(60000);
+    m_lockout->setInterval(10000);   // was 60 s (C#); 10 s is plenty to stop repeat presses
     connect(m_lockout, &QTimer::timeout, this, [this] { ui->Nowbutton->setText("Update now"); });   // C#: timer1_Tick
 
     resize(1137, 620);
@@ -367,7 +367,8 @@ void LiveForm::fetched(bool ok, const QVector<Live::Spot> &spots, const QString 
     int added = 0;
     if (!m_store.save(spots, &added)) {
         status("Reports not saved: " + m_store.lastError().left(150), true);
-        m_dbOk = m_store.isOpen();
+        m_dbOk = m_store.ensureAlive();   // if it's still gone, tick() keeps trying every minute
+        m_retrySoon = true;               // and fetch again at the next minute, so these get saved
         return;
     }
     status(QString("%1 reports from wspr.live, %2 new").arg(spots.size()).arg(added));

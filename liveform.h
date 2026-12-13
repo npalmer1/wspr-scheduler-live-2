@@ -71,7 +71,7 @@ private:
     Live::Fetcher *m_fetch;
     Live::Store m_store;
     QTimer *m_tick;              // C#: timer2, once a minute
-    QTimer *m_lockout;           // C#: timer1 - "Update now" can't be pressed again for a minute
+    QTimer *m_lockout;           // C#: timer1 - "Update now" can't be pressed again for 10 s
     QLabel *m_wait = nullptr;    // C#: panel1 / Waitlabel
     LoadErrorLabel *m_loadError = nullptr;   // C#: LoadError - shown while the database can't be opened
     QString m_home;              // where DBcredential and LiveCall are (tests)
