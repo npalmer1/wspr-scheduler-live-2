@@ -29,7 +29,7 @@ class LiveForm : public QWidget
     Q_OBJECT
 public:
     static constexpr int kMaxRows = 5000;        // C#: maxrows
-    static constexpr int kLiveLimit = 20000;      // C#: liveLimit - most spots asked of wspr.live at once
+    static constexpr int kLiveLimit = 20000;     // C#: liveLimit - spots per request to wspr.live (more pages follow)
     static constexpr int kAutoEveryTicks = 5;    // C#: startCountMax - automatic update every 5 minutes
 
     explicit LiveForm(QWidget *parent = nullptr);

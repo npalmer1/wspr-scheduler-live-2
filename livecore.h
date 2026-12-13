@@ -42,6 +42,8 @@ std::optional<Spot> parseRow(const QString &line);
 
 // The wspr.live query (C#: get_results): spots for a call in the last `minutes`, up to 2 minutes ago
 QString liveQuery(const QString &call, int minutes, int limit);
+// the same, but only spots at or before `before` (UTC): the next page when a page came back full
+QString liveQuery(const QString &call, int minutes, int limit, const QDateTime &before);
 bool validCall(const QString &call);   // letters, digits and / only (it goes into the query)
 
 // C#: convertTodBm, getCW, getSSB, convert_to_miles, get_band
@@ -73,17 +75,25 @@ public:
     QString baseUrl() const { return m_base; }
     void setTimeoutMs(int ms) { m_timeoutMs = ms; }
     bool busy() const { return m_reply != nullptr; }
-    // spots for `call` in the last `minutes`; finished() follows (never blocks)
+    // spots for `call` in the last `minutes`; finished() follows (never blocks). `limit` is the size of
+    // one request: a full page is followed by the next (older) one, so the whole period comes back
     void fetch(const QString &call, int minutes, int limit = 1000);
+    static constexpr int kMaxPages = 25;   // a safety stop: at most this many pages per fetch
     void testConnection();     // finished-style answer in tested()
     void cancel();
 
 signals:
     void fetched(bool ok, const QVector<Live::Spot> &spots, const QString &error);
     void tested(bool ok, const QString &answer);
+    void progress(int spotsSoFar);   // after each full page, while the next is asked for
 
 private:
     QNetworkReply *get(const QString &sql);
+    void nextPage();
+    QString m_call;
+    int m_minutes = 0, m_limit = 0, m_pages = 0;
+    QVector<Spot> m_spots;
+    QSet<qint64> m_ids;
     QNetworkAccessManager *m_net;
     QNetworkReply *m_reply = nullptr;
     QString m_base = QStringLiteral("http://db1.wspr.live/");

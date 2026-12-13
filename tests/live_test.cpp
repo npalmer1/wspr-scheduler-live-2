@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <cstdio>
+#include <functional>
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { ++failures; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -36,6 +37,7 @@ public:
     QStringList queries;
     QByteArray body;
     int status = 200;
+    std::function<QByteArray(const QString &)> answer;   // if set: the body for this query
     void start()
     {
         server = new QTcpServer(this);
@@ -52,7 +54,7 @@ public:
                 {
                     QMutexLocker l(&lock);
                     queries << q;
-                    out = q.startsWith("SELECT version()") ? QByteArray("24.8.4.13\n") : body;
+                    out = q.startsWith("SELECT version()") ? QByteArray("24.8.4.13\n") : answer ? answer(q) : body;
                     st = status;
                 }
                 c->write("HTTP/1.1 " + QByteArray::number(st) + (st == 200 ? " OK" : " Error")
@@ -155,6 +157,44 @@ int main(int argc, char **argv)
     f.testConnection();
     wait(tested);
     CHECK(tested && tOk && answer == "24.8.4.13");
+    // paging: a full page is followed by older ones until one isn't full. 5 spots in 3 slots, 3 a page:
+    // page 1 = 5,4,3; page 2 (time <= slot of 3) = 4,3,2; page 3 (time <= slot of 2) = 2,1 - 5 spots, no repeats
+    {
+        QMutexLocker l(&fake.lock);
+        fake.queries.clear();
+        fake.answer = [](const QString &q) {
+            const QList<QPair<qint64, QString>> all = {{5, "2026-11-06 12:34:00"}, {4, "2026-11-06 12:32:00"},
+                                                       {3, "2026-11-06 12:32:00"}, {2, "2026-11-06 12:30:00"},
+                                                       {1, "2026-11-06 12:30:00"}};
+            const int b = q.indexOf("toDateTime('");
+            const QString before = b < 0 ? QString("9999") : q.mid(b + 12, 19);
+            const int limit = q.mid(q.indexOf("LIMIT ") + 6).section(' ', 0, 0).toInt();
+            QByteArray out;
+            int n = 0;
+            for (const auto &s : all)
+                if (s.second <= before && n < limit) {
+                    out += (row(s.first, s.second, 14, "DL1ECN-8", "JO32uo", 660, 14097023, 37, -12) + "\n").toUtf8();
+                    ++n;
+                }
+            return out;
+        };
+    }
+    int progressCalls = 0;
+    auto pc = QObject::connect(&f, &Fetcher::progress, [&](int) { ++progressCalls; });
+    got = false;
+    f.fetch("G4GCI", 1440, 3);
+    wait(got);
+    CHECK(got && okFlag && spots.size() == 5 && progressCalls == 2);
+    if (spots.size() == 5)
+        CHECK(spots[0].id == 5 && spots[4].id == 1);
+    {
+        QMutexLocker l(&fake.lock);
+        CHECK(fake.queries.size() == 3 && !fake.queries[0].contains("toDateTime")
+              && fake.queries[1].contains("toDateTime('2026-11-06 12:32:00', 'UTC')")
+              && fake.queries[2].contains("toDateTime('2026-11-06 12:30:00', 'UTC')"));
+        fake.answer = nullptr;
+    }
+    QObject::disconnect(pc);
     // wspr.live not reachable (the power-cut case): an error, and the next fetch can still go
     f.setBaseUrl("http://127.0.0.1:1/");
     got = false;

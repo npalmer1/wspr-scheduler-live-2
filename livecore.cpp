@@ -85,6 +85,16 @@ QString liveQuery(const QString &call, int minutes, int limit)
         .arg(QString::fromLatin1(kColumns), call).arg(qMax(1, minutes)).arg(qMax(1, limit));
 }
 
+QString liveQuery(const QString &call, int minutes, int limit, const QDateTime &before)
+{
+    // time <= before, not <: the spots of one 2-minute slot share a time, and a page can end part way
+    // through a slot; the ones already fetched come again and are dropped by id
+    return QString("SELECT %1 FROM wspr.rx WHERE tx_sign LIKE '%%2%' AND time >= subtractMinutes(now(), %3) "
+                   "AND time <= toDateTime('%4', 'UTC') ORDER BY time DESC LIMIT %5 FORMAT TabSeparated")
+        .arg(QString::fromLatin1(kColumns), call).arg(qMax(1, minutes))
+        .arg(before.toUTC().toString("yyyy-MM-dd HH:mm:ss")).arg(qMax(1, limit));
+}
+
 int wattsToDbm(int watts)
 {
     if (watts <= 0)
@@ -213,7 +223,21 @@ void Fetcher::fetch(const QString &call, int minutes, int limit)
         emit fetched(false, {}, "callsign \"" + call + "\" not valid");
         return;
     }
-    m_reply = get(liveQuery(c, minutes, limit));
+    m_call = c;
+    m_minutes = minutes;
+    m_limit = qMax(1, limit);
+    m_pages = 0;
+    m_spots.clear();
+    m_ids.clear();
+    nextPage();
+}
+
+void Fetcher::nextPage()
+{
+    const QString sql = m_spots.isEmpty() ? liveQuery(m_call, m_minutes, m_limit)
+                                          : liveQuery(m_call, m_minutes, m_limit, m_spots.last().time);
+    ++m_pages;
+    m_reply = get(sql);
     QNetworkReply *r = m_reply;
     connect(r, &QNetworkReply::finished, this, [this, r] {
         if (r != m_reply)
@@ -224,16 +248,35 @@ void Fetcher::fetch(const QString &call, int minutes, int limit)
         if (r->error() != QNetworkReply::NoError || status != 200) {
             // wspr.live puts the reason (e.g. "too many requests") in the body of an error answer
             const QString body = QString::fromUtf8(r->readAll()).trimmed().left(200);
-            emit fetched(false, {}, status > 0 && status != 200 ? QString("HTTP %1 %2").arg(status).arg(body)
-                                                                : r->errorString());
+            const QString why = status > 0 && status != 200 ? QString("HTTP %1 %2").arg(status).arg(body)
+                                                            : r->errorString();
+            m_spots.clear();
+            m_ids.clear();
+            emit fetched(false, {}, why);
             return;
         }
-        QVector<Spot> spots;
+        int rows = 0, added = 0;
         const QList<QByteArray> lines = r->readAll().split('\n');
         for (const QByteArray &l : lines)
-            if (const auto s = parseRow(QString::fromUtf8(l)))
-                spots << *s;
-        emit fetched(true, spots, QString());
+            if (const auto s = parseRow(QString::fromUtf8(l))) {
+                ++rows;
+                if (!m_ids.contains(s->id)) {
+                    m_ids.insert(s->id);
+                    m_spots << *s;
+                    ++added;
+                }
+            }
+        // a full page may have more behind it; stop when one isn't full, adds nothing new (a single slot
+        // bigger than a page), or at the safety stop
+        if (rows >= m_limit && added > 0 && m_pages < kMaxPages) {
+            emit progress(m_spots.size());
+            nextPage();
+            return;
+        }
+        QVector<Spot> got;
+        got.swap(m_spots);
+        m_ids.clear();
+        emit fetched(true, got, QString());
     });
 }
 
